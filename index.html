@@ -427,7 +427,34 @@ gate.position.z = -RACE; scene.add(gate);
 
 /* ---------- obstacles & pickups ---------- */
 function cone() { const g = new THREE.Group(); g.add(mesh(new THREE.ConeGeometry(0.38, 1, 16), M.cone, 0, 0.5, 0)); g.add(mesh(new THREE.CylinderGeometry(0.27, 0.31, 0.16, 16), M.white, 0, 0.45, 0, false)); g.add(mesh(box(0.85, 0.08, 0.85), M.cone, 0, 0.04, 0)); return g; }
-function pothole() { const m = mesh(new THREE.CircleGeometry(1.1, 20), M.pothole, 0, 0.02, 0, false); m.rotation.x = -Math.PI / 2; m.scale.set(1.3, 0.8, 1); return m; }
+const potRim = new THREE.MeshStandardMaterial({ color: 0xc9b08a, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 });
+const potHole = new THREE.MeshStandardMaterial({ color: 0x141210, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3 });
+const potWater = new THREE.MeshStandardMaterial({ color: 0x7a6440, roughness: 0.15, metalness: 0.35, polygonOffset: true, polygonOffsetFactor: -4 });
+const pebble = new THREE.DodecahedronGeometry(0.12);
+const chunkGeo = new THREE.BoxGeometry(0.55, 0.16, 0.4);
+const flagMat = new THREE.MeshStandardMaterial({ color: 0xd6281f, roughness: 0.8, side: THREE.DoubleSide, emissive: 0x400000 });
+function pothole() {
+  const g = new THREE.Group();
+  const flat = (geo, mat, y) => { const m = mesh(geo, mat, 0, y, 0, false); m.rotation.x = -Math.PI / 2; g.add(m); return m; };
+  flat(new THREE.CircleGeometry(1.75, 9), potRim, 0.03).rotation.z = Math.random() * 3;   // broken, lighter asphalt edge
+  flat(new THREE.CircleGeometry(1.4, 14), potHole, 0.04);                                   // dark hole
+  flat(new THREE.CircleGeometry(1.05, 14), potWater, 0.05);                                 // muddy rain water
+  for (let i = 0; i < 9; i++) {                                                             // raised chunks of broken asphalt
+    const a = (i / 9) * Math.PI * 2 + Math.random() * 0.4, d = 1.55 + Math.random() * 0.25;
+    const ch = mesh(chunkGeo, M.road, Math.cos(a) * d, 0.1, Math.sin(a) * d);
+    ch.rotation.set((Math.random() - 0.5) * 0.9, a, (Math.random() - 0.5) * 0.9); ch.scale.setScalar(0.7 + Math.random() * 0.6); g.add(ch);
+  }
+  for (let i = 0; i < 8; i++) {                                                             // loose stones
+    const a = Math.random() * Math.PI * 2, d = 1.8 + Math.random() * 0.6;
+    const st = mesh(pebble, potRim, Math.cos(a) * d, 0.08, Math.sin(a) * d); st.scale.setScalar(0.6 + Math.random()); g.add(st);
+  }
+  // a stick with a red cloth stuck in the hole, the Kerala way of saying "kuzhi undu!"
+  const stick = mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.2, 6), M.trunk, 0.35, 1.0, 0); stick.rotation.z = -0.18; g.add(stick);
+  const cloth = mesh(new THREE.PlaneGeometry(0.75, 0.5, 4, 1), flagMat, 0.72, 1.85, 0); cloth.rotation.y = 0.3; g.add(cloth);
+  g.userData.flag = cloth;
+  g.scale.set(1.1, 1, 0.85);
+  return g;
+}
 function cow() {
   const g = new THREE.Group();
   g.add(mesh(box(0.9, 0.85, 2), M.cow, 0, 1.2, 0));
@@ -457,7 +484,7 @@ function placeThings(seed) {
     const obj = { cone, pothole, cow, chai }[kind]();
     obj.position.set(lane + (kind === "chai" ? 0 : (rand() - 0.5) * 1.2), 0, -z);
     scene.add(obj);
-    const size = { cone: [0.9, 0.9], pothole: [2.2, 1.4], cow: [2, 0.9], chai: [1.6, 1.6] }[kind];
+    const size = { cone: [0.9, 0.9], pothole: [3, 2.2], cow: [2, 0.9], chai: [1.6, 1.6] }[kind];
     things.push({ kind, obj, w: size[0], l: size[1], hit: false });
   }
 }
@@ -864,13 +891,16 @@ function frame(now) {
       q.obj.rotation.z = q.ride === "scooter" ? -q.vx * 0.05 : -q.vx * 0.008;
       (q.obj.userData.wheels || []).forEach(w => (w.rotation.x -= q.speed * dt * 2.4));
     });
-    things.forEach(t => { if (t.obj.userData.spin) { t.obj.rotation.y += dt * 2; t.obj.position.y = Math.sin(now / 300) * 0.15; } });
+    things.forEach(t => {
+      if (t.obj.userData.spin) { t.obj.rotation.y += dt * 2; t.obj.position.y = Math.sin(now / 300) * 0.15; }
+      if (t.obj.userData.flag) t.obj.userData.flag.rotation.y = 0.3 + Math.sin(now / 180 + t.obj.position.z) * 0.35;
+    });
     const fast = r.speed / r.st.top;
-    const target = new THREE.Vector3(r.x * 0.85, r.ride === "bus" ? 6.6 : 3.4, -r.z + (r.ride === "bus" ? 13 : 8.5));
+    const target = new THREE.Vector3(r.x * 0.85, r.ride === "bus" ? 7.2 : 4.4, -r.z + (r.ride === "bus" ? 13 : 8.5));
     camPos.lerp(target, Math.min(1, dt * 5));
     camera.position.copy(camPos);
     if (shake > 0) { shake -= dt; camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
-    camera.lookAt(r.x * 0.6, 1.4, -r.z - 14);
+    camera.lookAt(r.x * 0.6, 1.0, -r.z - 13);
     const baseFov = innerWidth < innerHeight ? 74 : 62;
     camera.fov += ((baseFov + fast * 10 + (r.boost > 0 ? 8 : 0)) - camera.fov) * Math.min(1, dt * 3);
     camera.updateProjectionMatrix();
