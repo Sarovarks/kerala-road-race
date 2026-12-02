@@ -18,6 +18,7 @@ FINISH_GRACE = 30            # seconds the others get after the winner finishes
 MAX_PLAYERS = 6
 RIDES = ("car", "auto", "bus", "scooter")
 CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"   # no 0/O, 1/I/L look-alikes
+MAX_VOICE = 90_000           # a few seconds of recorded "punch dialogue" (data URL)
 
 ROOMS = {}
 
@@ -47,6 +48,13 @@ class Room:
 
     def find(self, ws):
         return next((p for p in self.players if p["ws"] is ws), None)
+
+
+def clean_voice(v):
+    """Accept a short recorded clip as a data: URL, or nothing."""
+    if isinstance(v, str) and v.startswith("data:audio/") and len(v) <= MAX_VOICE:
+        return v
+    return None
 
 
 def new_code():
@@ -86,7 +94,8 @@ async def start_race(room):
     room.finish = {}
     room.first_finish = None
     room.rematch = set()
-    grid = [{"name": p["name"], "ride": p["ride"], "slot": i} for i, p in enumerate(room.players)]
+    grid = [{"name": p["name"], "ride": p["ride"], "slot": i, "voice": p.get("voice")}
+            for i, p in enumerate(room.players)]
     for p in list(room.players):
         await send(p["ws"], {"type": "start", "you": p["name"], "seed": room.seed,
                              "race": RACE, "players": grid, "countdown": 3})
@@ -171,7 +180,7 @@ async def handler(ws):
 
             if kind == "create_room" and room is None:
                 room = Room(new_code())
-                room.players.append({"ws": ws, "name": name, "ride": ride})
+                room.players.append({"ws": ws, "name": name, "ride": ride, "voice": clean_voice(msg.get("voice"))})
                 room.host = name
                 ROOMS[room.code] = room
                 await send(ws, {"type": "room_created", "code": room.code})
@@ -189,7 +198,8 @@ async def handler(ws):
                     await send(ws, {"type": "error", "message": f"Room full aanu ({MAX_PLAYERS}/{MAX_PLAYERS})."})
                 else:
                     room = target
-                    room.players.append({"ws": ws, "name": room.unique_name(name), "ride": ride})
+                    room.players.append({"ws": ws, "name": room.unique_name(name), "ride": ride,
+                                         "voice": clean_voice(msg.get("voice"))})
                     await broadcast_lobby(room)
 
             elif kind == "set_ride" and room is not None and room.state == "lobby":
@@ -197,6 +207,11 @@ async def handler(ws):
                 if me:
                     me["ride"] = ride
                     await broadcast_lobby(room)
+
+            elif kind == "voice" and room is not None:
+                me = room.find(ws)
+                if me:
+                    me["voice"] = clean_voice(msg.get("data"))
 
             elif kind == "start" and room is not None and room.state == "lobby":
                 me = room.find(ws)
