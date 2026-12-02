@@ -95,6 +95,18 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #9fcbea; col
 .chip2.empty { border-style: dashed; color: var(--muted); }
 .divider { color: var(--muted); font-size: 13px; margin: 12px 0 4px; }
 .go:disabled { opacity: .6; cursor: default; }
+.voice { display: flex; align-items: center; gap: 8px; margin: -6px 0 4px; flex-wrap: wrap; justify-content: center; }
+.vlabel { font-size: 15px; color: var(--muted); }
+.vbtn { font: inherit; font-size: 15px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 14px; background: transparent; color: var(--ink); cursor: pointer; }
+.vbtn.recording { background: var(--danger); color: var(--panel-solid); border-color: var(--danger); }
+.vhint { font-size: 13px; color: var(--muted); margin: 0 0 12px !important; }
+.mass { position: fixed; left: 0; right: 0; top: 26%; text-align: center; pointer-events: none; z-index: 4; opacity: 0; }
+.mass-who { display: inline-block; background: #111; color: #FAC775; font-weight: 700; font-size: 18px; padding: 2px 16px; transform: skewX(-12deg); }
+.mass-line { font-size: clamp(26px, 6vw, 46px); font-weight: 700; line-height: 1.15; color: #fff; margin-top: 8px; padding: 0 16px;
+  text-shadow: 0 3px 0 #000, 0 0 18px rgba(239, 159, 39, .85); }
+.mass.show { animation: slam 2.6s ease forwards; }
+@keyframes slam { 0% { opacity: 0; transform: scale(2.2); } 9% { opacity: 1; transform: scale(.94); } 15% { transform: scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .mass.show { animation: none; opacity: 1; } }
 .card { max-height: calc(100vh - 32px); overflow-y: auto; }
 @media (pointer: fine) { .controls { display: none; } }
 @media (pointer: coarse) { .hint { display: none; } }
@@ -128,6 +140,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #9fcbea; col
 <div class="hint hidden" id="hint">← → odikkuka · ↓ brake · Space boost</div>
 <div class="center"><div class="countdown" id="count"></div></div>
 <div class="flash" id="flash"></div>
+<div class="mass" id="mass"><div class="mass-who" id="massWho"></div><div class="mass-line" id="massLine"></div></div>
 
 <div class="screen" id="startScreen">
   <div class="card">
@@ -140,6 +153,13 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #9fcbea; col
       <button class="ride" data-ride="bus" aria-pressed="false"><b>🚌</b><span>KSRTC</span></button>
       <button class="ride" data-ride="scooter" aria-pressed="false"><b>🛵</b><span>Scooter</span></button>
     </div>
+    <div class="voice">
+      <span class="vlabel">🎙️ Ninte punch dialogue</span>
+      <button class="vbtn" id="recBtn">● Record</button>
+      <button class="vbtn hidden" id="playBtn" aria-label="Play">▶</button>
+      <button class="vbtn hidden" id="delBtn" aria-label="Delete">✕</button>
+    </div>
+    <p class="vhint" id="voiceHint">Overtake cheyyumbol ninte sound race-ile ellaarum kelkkum (4 second vare)</p>
     <button class="go" id="createBtn">Room create cheyyuka</button>
     <div class="joinrow">
       <input class="field" id="code" maxlength="4" placeholder="Room code" aria-label="Room code" autocapitalize="characters">
@@ -511,11 +531,11 @@ const AI = [
   { name: "Anu", ride: "scooter" },
   { name: "Rahul", ride: "auto" },
 ];
-function makeRacer(name, rideKey, kind, color) {
+function makeRacer(name, rideKey, kind, color, voice = null) {
   const obj = MAKERS[rideKey](); scene.add(obj);
   const r = { name, ride: rideKey, me: kind === "me", ai: kind === "ai", remote: kind === "remote", color, obj, st: STATS[rideKey],
     x: 0, z: 0, vx: 0, speed: 0, tx: 0, tz: 0, stun: 0, boost: 0, boosts: 1, finished: null, targetLane: 0,
-    skill: 0.92 + Math.random() * 0.12 };
+    skill: 0.92 + Math.random() * 0.12, voice, ahead: null };
   if (!r.me) { const tag = nameTag(name, color); tag.position.y = rideKey === "bus" ? 4.3 : 3; obj.add(tag); }
   return r;
 }
@@ -523,7 +543,7 @@ function setupRace(list, seed) {
   racers.forEach(r => scene.remove(r.obj)); racers.length = 0;
   placeThings(seed);
   list.forEach((p, i) => {
-    const r = makeRacer(p.name, p.ride, p.kind, COLORS[i % COLORS.length]);
+    const r = makeRacer(p.name, p.ride, p.kind, COLORS[i % COLORS.length], p.kind === "me" ? myVoice : p.voice || null);
     const row = Math.floor(p.slot / 3), col = p.slot % 3;
     r.x = r.tx = r.targetLane = [0, -4, 4][col]; r.z = r.tz = -row * 9;
     r.obj.position.set(r.x, 0, -r.z); r.obj.rotation.set(0, 0, 0);
@@ -616,6 +636,101 @@ function screen(id) {
   ["controls", "hint"].forEach(x => $(x).classList.toggle("hidden", !racing));
 }
 
+/* ---------- punch dialogue: record, play, overtake moments ---------- */
+const LINES = [
+  "Vazhi maaru mone, ithu ente road aanu!",
+  "Pinnil ninnu nokkiyaal mathi, munnil njan undaakum!",
+  "Kuzhi kandu pedikkunnavanalla njan!",
+  "Ee road-il raajaavu oruthane ullu!",
+  "Speed-inu limit undu, enikku illa!",
+  "Ninte mirror-il njan maathram kaanum!",
+  "Overtake ennu paranjaal ithaanu!",
+];
+let myVoice = localStorage.getItem("krr-voice") || null, recorder = null, massCool = 0;
+function paintVoice() {
+  $("playBtn").classList.toggle("hidden", !myVoice);
+  $("delBtn").classList.toggle("hidden", !myVoice);
+  if (!recorder) $("recBtn").textContent = myVoice ? "● Re-record" : "● Record";
+}
+function playClip(src) { if (!src) return; try { const a = new Audio(src); a.volume = 1; a.play().catch(() => {}); } catch (e) { /* ignore */ } }
+$("recBtn").onclick = async () => {
+  if (recorder) { recorder.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const type = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+    recorder = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 24000 } : undefined);
+    const chunks = [];
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, { type: recorder.mimeType });
+      recorder = null; $("recBtn").classList.remove("recording");
+      const fr = new FileReader();
+      fr.onload = () => {
+        if (fr.result.length > 90000) { $("voiceHint").textContent = "Kurachu neelam koodi, 4 second-il thaazhe record cheyyuka."; paintVoice(); return; }
+        myVoice = fr.result; localStorage.setItem("krr-voice", myVoice);
+        $("voiceHint").textContent = "Kidu! Overtake cheyyumbol ithu ellaarum kelkkum.";
+        paintVoice(); playClip(myVoice);
+        if (mode === "multi") send({ type: "voice", data: myVoice });
+      };
+      fr.readAsDataURL(blob);
+    };
+    recorder.start();
+    $("recBtn").textContent = "■ Stop"; $("recBtn").classList.add("recording");
+    $("voiceHint").textContent = "Parayoo… (4 second)";
+    setTimeout(() => { if (recorder && recorder.state === "recording") recorder.stop(); }, 4000);
+  } catch (e) {
+    recorder = null; $("voiceHint").textContent = "Mic permission kittiyilla. Browser-il mic allow cheyyuka.";
+  }
+};
+$("playBtn").onclick = () => playClip(myVoice);
+$("delBtn").onclick = () => {
+  myVoice = null; localStorage.removeItem("krr-voice"); paintVoice();
+  $("voiceHint").textContent = "Overtake cheyyumbol ninte sound race-ile ellaarum kelkkum (4 second vare)";
+  if (mode === "multi") send({ type: "voice", data: null });
+};
+paintVoice();
+
+function drum(t0, freq, dur, vol) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = "sine"; o.frequency.setValueAtTime(freq * 1.8, t0); o.frequency.exponentialRampToValueAtTime(freq, t0 + 0.08);
+  g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + dur);
+  const b = actx.createBuffer(1, actx.sampleRate * 0.05 | 0, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+  const n = actx.createBufferSource(), ng = actx.createGain(), hp = actx.createBiquadFilter();
+  n.buffer = b; hp.type = "highpass"; hp.frequency.value = 1500; ng.gain.value = vol * 0.6;
+  n.connect(hp).connect(ng).connect(actx.destination); n.start(t0);
+}
+function chenda() {
+  if (!actx) return;
+  const t = actx.currentTime;
+  [[0, 110, 0.25, 0.35], [0.12, 110, 0.2, 0.3], [0.24, 110, 0.2, 0.3], [0.4, 80, 0.6, 0.55]].forEach(([dt, f, d, v]) => drum(t + dt, f, d, v));
+}
+let fovPunch = 0;
+function overtake(winner, loser) {
+  if (massCool > 0) return;
+  massCool = 4;
+  const line = LINES[Math.random() * LINES.length | 0];
+  $("massWho").textContent = winner.me ? `${loser.name}-ne overtake cheythu!` : `${winner.name} ninne overtake cheythu!`;
+  $("massLine").textContent = winner.voice ? `🎙️ ${winner.me ? "Ninte" : winner.name + "-nte"} dialogue!` : `"${line}"`;
+  const m = $("mass"); m.classList.remove("show"); void m.offsetWidth; m.classList.add("show");
+  chenda();
+  if (winner.voice) setTimeout(() => playClip(winner.voice), 450);
+  if (winner.me) fovPunch = 1; else shake = Math.max(shake, 0.25);
+}
+function checkOvertakes(dt) {
+  massCool = Math.max(0, massCool - dt);
+  const mine = me(); if (!mine || mine.finished !== null) return;
+  for (const r of racers) {
+    if (r.me || r.finished !== null) continue;
+    const gap = r.z - mine.z;
+    if (r.ahead === null || raceTime < 3) { r.ahead = gap > 0; continue; }   // grid start: just note who is ahead
+    if (r.ahead && gap < -2.5) { r.ahead = false; overtake(mine, r); }
+    else if (!r.ahead && gap > 2.5) { r.ahead = true; overtake(r, mine); }
+  }
+}
+
 /* ---------- menu ---------- */
 $("name").value = localStorage.getItem("krr-name") || "";
 const savedRide = localStorage.getItem("krr-ride");
@@ -633,12 +748,12 @@ function myName() {
   return n;
 }
 $("soloBtn").onclick = () => { const n = $("name").value.trim() || "Ningal"; localStorage.setItem("krr-name", n); startSolo(n); };
-$("createBtn").onclick = () => { const n = myName(); if (n) connect({ type: "create_room", name: n, ride }); };
+$("createBtn").onclick = () => { const n = myName(); if (n) connect({ type: "create_room", name: n, ride, voice: myVoice }); };
 $("joinBtn").onclick = () => {
   const n = myName(); if (!n) return;
   const code = $("code").value.trim().toUpperCase();
   if (code.length !== 4) { $("menuMsg").textContent = "4 akshara room code type cheyyuka."; return; }
-  connect({ type: "join_room", name: n, ride, code });
+  connect({ type: "join_room", name: n, ride, code, voice: myVoice });
 };
 $("code").addEventListener("keydown", e => { if (e.key === "Enter") $("joinBtn").click(); });
 $("startBtn").onclick = () => send({ type: "start" });
@@ -720,7 +835,7 @@ function handle(m) {
       else toast(m.message);
       break;
     case "start": {
-      const list = m.players.map(p => ({ name: p.name, ride: p.ride, slot: p.slot, kind: p.name === m.you ? "me" : "remote" }));
+      const list = m.players.map(p => ({ name: p.name, ride: p.ride, slot: p.slot, voice: p.voice, kind: p.name === m.you ? "me" : "remote" }));
       setupRace(list, m.seed);
       beginCountdown(m.countdown);
       break;
@@ -877,7 +992,7 @@ function frame(now) {
     if (countT <= 0) { phase = "race"; blip(880, 0.35, "square", 0.08); setTimeout(() => { if ($("count").textContent === "Po!") $("count").textContent = ""; }, 700); }
   } else if ($("count").textContent && phase !== "race") $("count").textContent = "";
   const moving = ["race", "finishing", "waiting", "end"].includes(phase) && racers.length;
-  if (moving) { if (phase === "race") raceTime += dt; step(dt); }
+  if (moving) { if (phase === "race") { raceTime += dt; } step(dt); if (phase === "race") checkOvertakes(dt); }
   if (mode === "multi" && phase === "race" && me()) {
     sendT -= dt;
     if (sendT <= 0) { sendT = 1 / 15; const r = me(); send({ type: "pos", x: r.x, z: r.z, speed: r.speed, vx: r.vx, boost: r.boost > 0 }); }
@@ -902,7 +1017,8 @@ function frame(now) {
     if (shake > 0) { shake -= dt; camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
     camera.lookAt(r.x * 0.6, 1.0, -r.z - 13);
     const baseFov = innerWidth < innerHeight ? 74 : 62;
-    camera.fov += ((baseFov + fast * 10 + (r.boost > 0 ? 8 : 0)) - camera.fov) * Math.min(1, dt * 3);
+    fovPunch = Math.max(0, fovPunch - dt * 1.5);
+    camera.fov += ((baseFov + fast * 10 + (r.boost > 0 ? 8 : 0) + fovPunch * 10) - camera.fov) * Math.min(1, dt * 3);
     camera.updateProjectionMatrix();
     sun.position.set(r.x + 25, 55, -r.z + 15); sun.target.position.set(r.x, 0, -r.z - 10);
     recycle(r.z);
